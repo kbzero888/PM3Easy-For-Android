@@ -26,6 +26,7 @@ import androidx.core.content.ContextCompat
 import com.pm3.droid.engine.Pm3Engine
 import com.pm3.droid.ui.Pm3App
 import com.pm3.droid.ui.theme.PM3DroidTheme
+import com.pm3.droid.ui.theme.ThemeMode
 import com.pm3.droid.util.PrefsManager
 
 class MainActivity : ComponentActivity() {
@@ -82,26 +83,29 @@ class MainActivity : ComponentActivity() {
         checkExistingUsbDevices()
 
         setContent {
-            var themeMode by remember { mutableIntStateOf(prefs.themeMode.value) }
+            var themeMode by remember {
+                mutableStateOf(
+                    ThemeMode.entries.getOrElse(prefs.themeMode.value) { ThemeMode.SYSTEM }
+                )
+            }
             var keepScreenOn by remember { mutableStateOf(prefs.keepScreenOn) }
 
             PM3DroidTheme(themeMode = themeMode) {
                 Pm3App(
                     engine = engine,
                     themeMode = themeMode,
-                    onThemeModeChange = { newMode ->
-                        themeMode = newMode
-                        prefs.themeMode = com.pm3.droid.util.ThemeMode.fromValue(newMode)
+                    onCycleTheme = {
+                        val nextValues = ThemeMode.entries
+                        val nextMode = nextValues[(themeMode.ordinal + 1) % nextValues.size]
+                        themeMode = nextMode
+                        prefs.themeMode = com.pm3.droid.util.ThemeMode.fromValue(nextMode.ordinal)
                     },
                     keepScreenOn = keepScreenOn,
-                    onKeepScreenOnChange = { enabled ->
-                        keepScreenOn = enabled
-                        prefs.keepScreenOn = enabled
-                        updateKeepScreenOnFlag(enabled)
-                    },
-                    onConnectClick = {
-                        checkExistingUsbDevices()
-                        engine.onUsbAttachedOrConnect()
+                    onToggleKeepScreenOn = {
+                        val nextKeep = !keepScreenOn
+                        keepScreenOn = nextKeep
+                        prefs.keepScreenOn = nextKeep
+                        updateKeepScreenOnFlag(nextKeep)
                     }
                 )
             }
