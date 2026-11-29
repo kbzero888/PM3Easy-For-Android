@@ -24,9 +24,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
 import androidx.core.content.ContextCompat
 import com.pm3.droid.engine.Pm3Engine
+import com.pm3.droid.model.ThemeMode
 import com.pm3.droid.ui.Pm3App
 import com.pm3.droid.ui.theme.PM3DroidTheme
-import com.pm3.droid.ui.theme.ThemeMode
 import com.pm3.droid.util.PrefsManager
 
 class MainActivity : ComponentActivity() {
