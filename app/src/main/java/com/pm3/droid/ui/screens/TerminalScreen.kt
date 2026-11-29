@@ -1,9 +1,8 @@
 package com.pm3.droid.ui.screens
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -12,15 +11,22 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -29,189 +35,201 @@ import androidx.compose.ui.unit.sp
 import com.pm3.droid.engine.Pm3Engine
 import com.pm3.droid.model.ConnectionState
 import com.pm3.droid.model.LogLevel
-import com.pm3.droid.ui.theme.HfCyan
-import com.pm3.droid.ui.theme.LfAmber
-
-private val quickCommands = listOf(
-    "hf search",
-    "hf 14a info",
-    "hf mf autopwn",
-    "hf mf fchk",
-    "hf mf info",
-    "lf search",
-    "lf em 410x reader",
-    "hw tune",
-    "hw status",
-    "hf list 14a"
-)
 
 @Composable
-fun TerminalScreen(engine: Pm3Engine) {
+fun TerminalScreen(
+    engine: Pm3Engine,
+    onShowSnackbar: (String) -> Unit
+) {
     val logs by engine.logs.collectAsState()
     val connState by engine.connectionState.collectAsState()
-    val isConnected = connState == ConnectionState.READY || connState == ConnectionState.BUSY
-
-    var inputCommand by remember { mutableStateOf("") }
-    var autoScroll by remember { mutableStateOf(true) }
-    val commandHistory = remember { mutableStateListOf<String>() }
-    var historyIndex by remember { mutableIntStateOf(-1) }
-
+    var inputText by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
+    val clipboardManager = LocalClipboardManager.current
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
-    LaunchedEffect(logs.size, autoScroll) {
-        if (autoScroll && logs.isNotEmpty()) {
-            listState.scrollToItem(logs.lastIndex)
-        }
-    }
+    val quickCmds = listOf(
+        "hf search",
+        "lf search",
+        "hf mf autopwn",
+        "hf 14a sniff -c -r",
+        "hf list 14a",
+        "hw tune",
+        "hw version",
+        "script list"
+    )
 
-    fun submitCommand(cmd: String) {
-        val clean = cmd.trim()
-        if (clean.isEmpty()) return
-        if (commandHistory.lastOrNull() != clean) {
-            commandHistory.add(clean)
+    LaunchedEffect(logs.size) {
+        if (logs.isNotEmpty()) {
+            listState.animateScrollToItem(logs.lastIndex)
         }
-        historyIndex = -1
-        engine.sendCommand(clean)
-        inputCommand = ""
-        focusManager.clearFocus()
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) {
-                focusManager.clearFocus()
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                })
             }
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Console Header Controls
+        // Toolbar row
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "冰人原生命令行 (${logs.size} 行)",
+                text = "Iceman 实时终端（长按日志可自由选词复制）",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                FilterChip(
-                    selected = autoScroll,
-                    onClick = { autoScroll = !autoScroll },
-                    label = { Text("自动滚屏", fontSize = 11.sp) },
-                    modifier = Modifier.height(28.dp)
-                )
+                if (connState == ConnectionState.BUSY) {
+                    FilledTonalButton(
+                        onClick = { engine.sendInterrupt() },
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Icon(Icons.Default.StopCircle, contentDescription = "中断", modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("中断 Ctrl+C", fontSize = 12.sp)
+                    }
+                }
+                IconButton(
+                    onClick = {
+                        val allText = logs.joinToString("\n") { it.text }
+                        clipboardManager.setText(AnnotatedString(allText))
+                        onShowSnackbar("已复制全部终端日志")
+                    },
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = "复制全部", modifier = Modifier.size(18.dp))
+                }
                 IconButton(
                     onClick = { engine.clearLogs() },
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.size(32.dp)
                 ) {
-                    Icon(Icons.Default.DeleteSweep, contentDescription = "清空终端", modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.DeleteSweep, contentDescription = "清空日志", modifier = Modifier.size(18.dp))
                 }
             }
         }
 
-        // Terminal Output Box
+        // Terminal output console with SelectionContainer
         Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = Color(0xFF0A0D12),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier
-                .weight(1f)
                 .fillMaxWidth()
+                .weight(1f),
+            shape = RoundedCornerShape(14.dp),
+            color = Color(0xFF0E1318),
+            tonalElevation = 2.dp
         ) {
-            LazyColumn(
-                state = listState,
-                contentPadding = PaddingValues(10.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                items(logs, key = { it.id }) { line ->
-                    val textColor = when (line.level) {
-                        LogLevel.SUCCESS -> Color(0xFF4ADE80)
-                        LogLevel.ERROR -> Color(0xFFF87171)
-                        LogLevel.WARNING -> LfAmber
-                        LogLevel.INFO -> HfCyan
-                        LogLevel.COMMAND -> Color(0xFF60A5FA)
-                        LogLevel.NORMAL -> Color(0xFFD1D5DB)
+            SelectionContainer {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    items(logs, key = { it.id }) { line ->
+                        val textColor = when (line.level) {
+                            LogLevel.SUCCESS -> Color(0xFF56D364)
+                            LogLevel.ERROR -> Color(0xFFFF7B72)
+                            LogLevel.WARNING -> Color(0xFFE3B341)
+                            LogLevel.INFO -> Color(0xFF79C0FF)
+                            LogLevel.COMMAND -> Color(0xFFD2A8FF)
+                            LogLevel.NORMAL -> Color(0xFFD0D7DE)
+                        }
+                        Text(
+                            text = line.text,
+                            color = textColor,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            fontWeight = if (line.level == LogLevel.COMMAND) FontWeight.Bold else FontWeight.Normal
+                        )
                     }
-                    Text(
-                        text = line.text,
-                        color = textColor,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp,
-                        fontWeight = if (line.level == LogLevel.COMMAND) FontWeight.Bold else FontWeight.Normal
-                    )
                 }
             }
         }
 
-        // Horizontal Quick Command Bar
+        // Quick command chips
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            quickCommands.forEach { cmd ->
+            quickCmds.forEach { cmd ->
                 SuggestionChip(
-                    onClick = { inputCommand = cmd },
+                    onClick = {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                        engine.sendCommand(cmd)
+                    },
                     label = {
                         Text(
                             text = cmd,
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp
+                            fontSize = 12.sp
                         )
-                    },
-                    modifier = Modifier.height(30.dp)
+                    }
                 )
             }
         }
 
-        // Bottom Input Bar
+        // Command input bar
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // History Up Button
-            IconButton(
-                onClick = {
-                    if (commandHistory.isNotEmpty()) {
-                        historyIndex = if (historyIndex <= 0) commandHistory.lastIndex else historyIndex - 1
-                        inputCommand = commandHistory[historyIndex]
-                    }
-                },
-                modifier = Modifier.size(36.dp)
-            ) {
-                Icon(Icons.Default.History, contentDescription = "上一条指令", modifier = Modifier.size(20.dp))
-            }
-
             OutlinedTextField(
-                value = inputCommand,
-                onValueChange = { inputCommand = it },
-                placeholder = { Text("输入 pm3 指令 (如 hf 14a info)...", fontSize = 13.sp) },
+                value = inputText,
+                onValueChange = { inputText = it },
+                modifier = Modifier.weight(1f),
                 singleLine = true,
-                textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
+                placeholder = { Text("输入 pm3 指令 (如 hf mf dump)...", fontSize = 13.sp) },
+                textStyle = LocalTextStyle.current.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 13.sp
+                ),
+                shape = RoundedCornerShape(12.dp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { submitCommand(inputCommand) }),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.weight(1f)
+                keyboardActions = KeyboardActions(
+                    onSend = {
+                        if (inputText.isNotBlank()) {
+                            engine.sendCommand(inputText)
+                            inputText = ""
+                        }
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                    }
+                )
             )
-
             FilledIconButton(
-                onClick = { submitCommand(inputCommand) },
-                enabled = isConnected && inputCommand.isNotBlank(),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.size(48.dp)
+                onClick = {
+                    if (inputText.isNotBlank()) {
+                        engine.sendCommand(inputText)
+                        inputText = ""
+                    }
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                },
+                modifier = Modifier.size(48.dp),
+                shape = RoundedCornerShape(12.dp)
             ) {
-                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "发送")
+                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "发送指令")
             }
         }
     }

@@ -61,8 +61,11 @@ class Pm3Engine(private val context: Context) {
     private val lfIdRegex = Regex("""(?:EM 410x ID|HID Prox TAG ID|ID)\s*:\s*([0-9A-Fa-f]{6,16})""")
     private val atqaRegex = Regex("""ATQA\s*:\s*([0-9A-Fa-f ]{4,8})""")
     private val sakRegex = Regex("""SAK\s*:\s*([0-9A-Fa-f]{2})""")
-    private val hfVoltRegex = Regex("""13\.56\s*MHz\s*:\s*([0-9]+\.[0-9]+)\s*V""", RegexOption.IGNORE_CASE)
-    private val lfVoltRegex = Regex("""125\.00\s*kHz\s*:\s*([0-9]+\.[0-9]+)\s*V""", RegexOption.IGNORE_CASE)
+
+    // Compatible with Iceman v13 hw tune formats:
+    // e.g. "13.56 MHz : 28.45 V", "13.56MHz: 28.45V", "125.00 kHz : 34.12 V", "125 kHz : 34.12 V"
+    private val hfVoltRegex = Regex("""13\.56\s*MHz[^0-9]*([0-9]+(?:\.[0-9]+)?)\s*V""", RegexOption.IGNORE_CASE)
+    private val lfVoltRegex = Regex("""125(?:\.00)?\s*kHz[^0-9]*([0-9]+(?:\.[0-9]+)?)\s*V""", RegexOption.IGNORE_CASE)
 
     private var pendingUid: String? = null
     private var pendingAtqa: String? = null
@@ -108,10 +111,6 @@ class Pm3Engine(private val context: Context) {
         }
     }
 
-    /**
-     * Triggered when USB device is attached or user clicks manual connect.
-     * Polls /dev/ttyACM0 via `su` for up to 6.5s to accommodate Qualcomm dwc3 enumeration delay (~4.5s).
-     */
     fun onUsbAttachedOrConnect() {
         if (_connectionState.value == ConnectionState.READY || _connectionState.value == ConnectionState.ENUMERATING) {
             return
@@ -178,7 +177,6 @@ class Pm3Engine(private val context: Context) {
                 return
             }
 
-            // Directly execute client with uid=0 via su; no chmod 666 required
             val launchCmd = buildString {
                 append("mkdir -p '${dumpsDir.absolutePath}' && ")
                 append("cd '${workspaceDir.absolutePath}' && ")
@@ -232,6 +230,12 @@ class Pm3Engine(private val context: Context) {
         if (_connectionState.value != ConnectionState.READY && _connectionState.value != ConnectionState.BUSY) {
             appendLog("[!] 设备未就绪，无法发送指令: $trimmed", LogLevel.WARNING)
             return
+        }
+
+        if (trimmed.equals("hw tune", ignoreCase = true)) {
+            pendingHfVolt = null
+            pendingLfVolt = null
+            _tuneResult.value = TuneResult(rawSummary = "正在测量天线电压...")
         }
 
         scope.launch {
@@ -333,14 +337,20 @@ class Pm3Engine(private val context: Context) {
             _firmwareVersion.value = ver
         }
 
-        // Parse Antenna Voltages
+        // Parse Antenna Voltages (robust against v13 output formats)
         hfVoltRegex.find(line)?.let { match ->
-            pendingHfVolt = match.groupValues[1].toFloatOrNull()
-            updateTuneState()
+            val v = match.groupValues[1].toFloatOrNull()
+            if (v != null && v > 0f) {
+                pendingHfVolt = v
+                updateTuneState()
+            }
         }
         lfVoltRegex.find(line)?.let { match ->
-            pendingLfVolt = match.groupValues[1].toFloatOrNull()
-            updateTuneState()
+            val v = match.groupValues[1].toFloatOrNull()
+            if (v != null && v > 0f) {
+                pendingLfVolt = v
+                updateTuneState()
+            }
         }
 
         // Parse HF Card info
@@ -369,7 +379,7 @@ class Pm3Engine(private val context: Context) {
             }
         }
 
-        // Parse Valid ISO14443-A / NTAG fallback if SAK wasn't matched
+        // Parse Valid ISO14443-A / NTAG fallback
         if (line.contains("Valid ISO 14443-A tag found", ignoreCase = true) && pendingUid != null) {
             _detectedCard.value = CardInfo(
                 frequency = CardFrequency.HF,
@@ -408,10 +418,12 @@ class Pm3Engine(private val context: Context) {
         val hf = pendingHfVolt
         val lf = pendingLfVolt
         if (hf != null || lf != null) {
+            val finalHf = hf ?: _tuneResult.value.hfVoltage
+            val finalLf = lf ?: _tuneResult.value.lfVoltage
             _tuneResult.value = TuneResult(
-                hfVoltage = hf ?: _tuneResult.value.hfVoltage,
-                lfVoltage = lf ?: _tuneResult.value.lfVoltage,
-                rawSummary = "HF: ${hf ?: "--"}V | LF: ${lf ?: "--"}V"
+                hfVoltage = finalHf,
+                lfVoltage = finalLf,
+                rawSummary = "HF: ${finalHf?.let { String.format("%.2f", it) } ?: "--"}V | LF: ${finalLf?.let { String.format("%.2f", it) } ?: "--"}V"
             )
         }
     }
