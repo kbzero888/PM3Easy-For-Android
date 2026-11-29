@@ -1,16 +1,17 @@
 package com.pm3.droid.ui.screens
 
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuItem
+import android.widget.TextView
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ContentCopy
@@ -31,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.pm3.droid.engine.Pm3Engine
 import com.pm3.droid.model.ConnectionState
 import com.pm3.droid.model.LogLevel
@@ -43,7 +45,7 @@ fun TerminalScreen(
     val logs by engine.logs.collectAsState()
     val connState by engine.connectionState.collectAsState()
     var inputText by remember { mutableStateOf("") }
-    val listState = rememberLazyListState()
+    val scrollState = rememberScrollState()
     val clipboardManager = LocalClipboardManager.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -59,9 +61,49 @@ fun TerminalScreen(
         "script list"
     )
 
+    // Build styled SpannableString for native TextView so it supports:
+    // 1. Full system ActionMode menu (Copy, Share, Select All, Web Search, Translate, etc.)
+    // 2. Smooth magnifier + character-by-character cursor dragging across lines
+    val spannableLogs = remember(logs) {
+        val sb = android.text.SpannableStringBuilder()
+        logs.forEachIndexed { index, line ->
+            val start = sb.length
+            sb.append(line.text)
+            val end = sb.length
+            val colorInt = when (line.level) {
+                LogLevel.SUCCESS -> android.graphics.Color.parseColor("#56D364")
+                LogLevel.ERROR -> android.graphics.Color.parseColor("#FF7B72")
+                LogLevel.WARNING -> android.graphics.Color.parseColor("#E3B341")
+                LogLevel.INFO -> android.graphics.Color.parseColor("#79C0FF")
+                LogLevel.COMMAND -> android.graphics.Color.parseColor("#D2A8FF")
+                LogLevel.NORMAL -> android.graphics.Color.parseColor("#D0D7DE")
+            }
+            sb.setSpan(
+                android.text.style.ForegroundColorSpan(colorInt),
+                start,
+                end,
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            if (line.level == LogLevel.COMMAND) {
+                sb.setSpan(
+                    android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
+                    start,
+                    end,
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+            if (index < logs.lastIndex) {
+                sb.append("\n")
+            }
+        }
+        sb
+    }
+
+    var isSelectingText by remember { mutableStateOf(false) }
+
     LaunchedEffect(logs.size) {
-        if (logs.isNotEmpty()) {
-            listState.animateScrollToItem(logs.lastIndex)
+        if (logs.isNotEmpty() && !isSelectingText) {
+            scrollState.animateScrollTo(scrollState.maxValue)
         }
     }
 
@@ -83,7 +125,7 @@ fun TerminalScreen(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "Iceman 实时终端（长按日志可自由选词复制）",
+                text = "Iceman 实时终端",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -130,33 +172,49 @@ fun TerminalScreen(
             color = Color(0xFF0E1318),
             tonalElevation = 2.dp
         ) {
-            SelectionContainer {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    items(logs, key = { it.id }) { line ->
-                        val textColor = when (line.level) {
-                            LogLevel.SUCCESS -> Color(0xFF56D364)
-                            LogLevel.ERROR -> Color(0xFFFF7B72)
-                            LogLevel.WARNING -> Color(0xFFE3B341)
-                            LogLevel.INFO -> Color(0xFF79C0FF)
-                            LogLevel.COMMAND -> Color(0xFFD2A8FF)
-                            LogLevel.NORMAL -> Color(0xFFD0D7DE)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(scrollState)
+                    .padding(10.dp)
+            ) {
+                AndroidView(
+                    modifier = Modifier.fillMaxWidth(),
+                    factory = { ctx ->
+                        TextView(ctx).apply {
+                            typeface = android.graphics.Typeface.MONOSPACE
+                            textSize = 12f
+                            setLineSpacing(4f, 1.0f)
+                            setTextIsSelectable(true)
+                            isFocusable = true
+                            isFocusableInTouchMode = true
+                            highlightColor = android.graphics.Color.parseColor("#4458A6FF")
+                            customSelectionActionModeCallback = object : ActionMode.Callback {
+                                override fun onCreateActionMode(mode: ActionMode?, menu: Menu?): Boolean {
+                                    isSelectingText = true
+                                    return true
+                                }
+
+                                override fun onPrepareActionMode(mode: ActionMode?, menu: Menu?): Boolean {
+                                    return false
+                                }
+
+                                override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean {
+                                    return false
+                                }
+
+                                override fun onDestroyActionMode(mode: ActionMode?) {
+                                    isSelectingText = false
+                                }
+                            }
                         }
-                        Text(
-                            text = line.text,
-                            color = textColor,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp,
-                            fontWeight = if (line.level == LogLevel.COMMAND) FontWeight.Bold else FontWeight.Normal
-                        )
+                    },
+                    update = { tv ->
+                        if (!tv.hasSelection()) {
+                            tv.text = spannableLogs
+                        }
                     }
-                }
+                )
             }
         }
 
