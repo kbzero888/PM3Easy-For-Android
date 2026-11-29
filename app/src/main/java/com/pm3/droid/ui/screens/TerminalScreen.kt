@@ -1,6 +1,5 @@
 package com.pm3.droid.ui.screens
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -39,7 +38,7 @@ import com.pm3.droid.model.LogLevel
 @Composable
 fun TerminalScreen(
     engine: Pm3Engine,
-    onShowSnackbar: (String) -> Unit
+    onShowSnackbar: (String) -> Unit = {}
 ) {
     val logs by engine.logs.collectAsState()
     val connState by engine.connectionState.collectAsState()
@@ -78,7 +77,6 @@ fun TerminalScreen(
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Toolbar row
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -124,7 +122,6 @@ fun TerminalScreen(
             }
         }
 
-        // Terminal output console with SelectionContainer
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
@@ -163,7 +160,6 @@ fun TerminalScreen(
             }
         }
 
-        // Quick command chips
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -188,7 +184,6 @@ fun TerminalScreen(
             }
         }
 
-        // Command input bar
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,

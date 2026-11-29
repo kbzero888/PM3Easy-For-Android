@@ -21,25 +21,12 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.core.content.ContextCompat
 import com.pm3.droid.engine.Pm3Engine
-import com.pm3.droid.ui.components.TopStatusHeader
-import com.pm3.droid.ui.screens.*
+import com.pm3.droid.ui.Pm3App
 import com.pm3.droid.ui.theme.PM3DroidTheme
 import com.pm3.droid.util.PrefsManager
-import com.pm3.droid.util.ThemeMode
-import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -88,7 +75,6 @@ class MainActivity : ComponentActivity() {
             onHapticFeedback = { triggerHaptic() }
         }
 
-        // Restore saved keep-screen-on preference on cold start
         updateKeepScreenOnFlag(prefs.keepScreenOn)
 
         registerUsbReceiver()
@@ -96,113 +82,28 @@ class MainActivity : ComponentActivity() {
         checkExistingUsbDevices()
 
         setContent {
-            var themeMode by remember { mutableStateOf(prefs.themeMode) }
+            var themeMode by remember { mutableIntStateOf(prefs.themeMode.value) }
             var keepScreenOn by remember { mutableStateOf(prefs.keepScreenOn) }
-            var currentTab by remember { mutableIntStateOf(0) }
 
-            val darkTheme = when (themeMode) {
-                ThemeMode.SYSTEM -> isSystemInDarkTheme()
-                ThemeMode.LIGHT -> false
-                ThemeMode.DARK -> true
-            }
-
-            PM3DroidTheme(darkTheme = darkTheme) {
-                val snackbarHostState = remember { SnackbarHostState() }
-                val coroutineScope = rememberCoroutineScope()
-                val focusManager = LocalFocusManager.current
-                val keyboardController = LocalSoftwareKeyboardController.current
-
-                Scaffold(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(Unit) {
-                            detectTapGestures(onTap = {
-                                focusManager.clearFocus()
-                                keyboardController?.hide()
-                            })
-                        },
-                    topBar = {
-                        TopStatusHeader(
-                            engine = engine,
-                            onConnectClick = {
-                                checkExistingUsbDevices()
-                                engine.onUsbAttachedOrConnect()
-                            },
-                            onDisconnectClick = { engine.onUsbDetached() }
-                        )
+            PM3DroidTheme(themeMode = themeMode) {
+                Pm3App(
+                    engine = engine,
+                    themeMode = themeMode,
+                    onThemeModeChange = { newMode ->
+                        themeMode = newMode
+                        prefs.themeMode = com.pm3.droid.util.ThemeMode.fromValue(newMode)
                     },
-                    bottomBar = {
-                        NavigationBar {
-                            NavigationBarItem(
-                                selected = currentTab == 0,
-                                onClick = { currentTab = 0 },
-                                icon = { Icon(Icons.Default.Dashboard, contentDescription = "工作台") },
-                                label = { Text("工作台") }
-                            )
-                            NavigationBarItem(
-                                selected = currentTab == 1,
-                                onClick = { currentTab = 1 },
-                                icon = { Icon(Icons.Default.Terminal, contentDescription = "终端") },
-                                label = { Text("终端") }
-                            )
-                            NavigationBarItem(
-                                selected = currentTab == 2,
-                                onClick = {
-                                    engine.refreshDumpFiles()
-                                    currentTab = 2
-                                },
-                                icon = { Icon(Icons.Default.FolderOpen, contentDescription = "数据仓库") },
-                                label = { Text("数据") }
-                            )
-                            NavigationBarItem(
-                                selected = currentTab == 3,
-                                onClick = { currentTab = 3 },
-                                icon = { Icon(Icons.Default.Settings, contentDescription = "设置") },
-                                label = { Text("设置") }
-                            )
-                        }
+                    keepScreenOn = keepScreenOn,
+                    onKeepScreenOnChange = { enabled ->
+                        keepScreenOn = enabled
+                        prefs.keepScreenOn = enabled
+                        updateKeepScreenOnFlag(enabled)
                     },
-                    snackbarHost = { SnackbarHost(snackbarHostState) }
-                ) { innerPadding ->
-                    Box(modifier = Modifier.padding(innerPadding)) {
-                        when (currentTab) {
-                            0 -> DashboardScreen(
-                                engine = engine,
-                                onNavigateToTerminal = { currentTab = 1 },
-                                onShowSnackbar = { msg ->
-                                    coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
-                                }
-                            )
-                            1 -> TerminalScreen(
-                                engine = engine,
-                                onShowSnackbar = { msg ->
-                                    coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
-                                }
-                            )
-                            2 -> DumpManagerScreen(
-                                engine = engine,
-                                onShowSnackbar = { msg ->
-                                    coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
-                                }
-                            )
-                            3 -> SettingsScreen(
-                                engine = engine,
-                                themeMode = themeMode.value,
-                                onThemeModeChange = { newVal ->
-                                    val newMode = ThemeMode.fromValue(newVal)
-                                    themeMode = newMode
-                                    prefs.themeMode = newMode
-                                },
-                                keepScreenOn = keepScreenOn,
-                                onKeepScreenOnChange = { enabled ->
-                                    keepScreenOn = enabled
-                                    prefs.keepScreenOn = enabled
-                                    updateKeepScreenOnFlag(enabled)
-                                }
-                            )
-                        }
+                    onConnectClick = {
+                        checkExistingUsbDevices()
+                        engine.onUsbAttachedOrConnect()
                     }
-                }
+                )
             }
         }
     }
